@@ -2,45 +2,61 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24050683.svg)](https://doi.org/10.5281/zenodo.24050683)
 
-Code, trained weights, and evaluation results for the manuscript "Development and
-evaluation of a physics-informed neural network surrogate model for a general
-circulation model" by K. Fukazawa and Y. Miyoshi (submitted to Earth, Planets and
-Space). The surrogate approximates a GCM that contains the region from the ground
-surface to the exobase (T42, 150 levels). The package reproduces the training and
-the evaluation of the 21 configurations of the paper (three random seeds each),
-the statistical baselines, and Tables 3-7 and Figures 2-8.
+Code, trained weights, and evaluation results for the manuscript "Effects of
+normalization, loss terms, and a physics loss on a neural network surrogate model
+of a general circulation model" by K. Fukazawa and Y. Miyoshi (submitted to Earth,
+Planets and Space). The surrogate approximates a GCM that contains the region from
+the ground surface to the exobase (T42, 150 levels). The package reproduces the
+training and the evaluation of the 21 configurations of the paper (three random
+seeds each), the statistical baselines, Tables 3-7, A1, and A2, Figures 1-8, and
+the numbers of Sections 3.2 (levels at 10-50 km) and 4.3 (residuals of the physics
+loss).
 
-Version 2.x replaces version 1.x completely (Section 8). Version 2.1.0 adds the
-experiments on the amount of training (M5-4E, M5-8E, and M5-P0-8E).
+Version 2.x replaces version 1.x completely (Section 8). Version 2.1.0 added the
+experiments on the amount of training (M5-4E, M5-8E, and M5-P0-8E). Version 2.2.0
+adds the evaluation at 10-80 km, the residuals of the physics loss, and the tides
+of the diurnal climatology.
 
 ## 1. Contents
 
 ```
 code/
-  train.py              training of every configuration
+  train.py              training of every configuration; residuals of the physics loss (--resid_eval)
   evaluate.py           evaluation of every metric in the paper; fields for the figures
   eval_extra.py         model definition used by evaluate.py
   solar_geometry.py     solar zenith angle and local mean solar time (solar input channels)
   baseline_diurnal.py   baselines that retain the diurnal cycle
+  tide_dclim.py         migrating tides of the diurnal climatology
   pack_weights.py       packing of the checkpoints for release
+DATA.md, data_metadata.json   metadata of the GCM output (published at RIHN-DAS)
 jobs/
   run_config.sh         command line of each configuration: bash jobs/run_config.sh M5 0
 analysis/
   lib.py, logs.py       loaders of results/
   tabs.py               Tables 3-7
-  figs.py, fig2.py      Figures 3-8 and Figure 2
+  extra.py              Tables A1 and A2; numbers of Sections 3.2 (10-50 km) and 4.3 (residuals)
+  figs.py               Figures 3-8
+  fig1.py, fig2.py      Figures 1 and 2 (schematics)
   make_movie.py         movie of the GCM, the surrogate, and their difference
 results/
   <configuration>_seed<seed>/results.json, results_extra3.json   evaluation of the 63 runs
   M5_seed0/fields.npz, M5-SZA_seed0/fields.npz                   fields of Figures 5 and 8
   baselines/diurnal.json                                         statistical baselines
+  baselines/tide_dclim.json                                      tides of the diurnal climatology (Table A2)
+  levels/<M5|M5-SZA>_seed<seed>/results_extra3.json              evaluation at 0, 10, 30, 50, 80, 100, 200, 300 km
+  levels/diurnal.json                                            statistical baselines at the same levels
+  residuals/<configuration>_seed<seed>.npz                       residuals of the physics loss (12 runs)
   training_log.txt                                               loss terms of every epoch
 weights/
   <configuration>_seed<seed>.pt                                  63 checkpoints, SHA256.md
 ```
 
-Not included: the GCM source code (available from the model developers) and the
-raw GCM output, which is available from the authors on reasonable request.
+Not included: the GCM source code (available from the model developers). The GCM
+output used for training and validation is published at the data archive of the
+Research Institute for Humanity and Nature (RIHN-DAS),
+https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/. Its six files form the input
+directory described in Section 3; the metadata are given in `DATA.md` and
+`data_metadata.json`.
 
 ## 2. Requirements
 
@@ -50,7 +66,7 @@ raw GCM output, which is available from the authors on reasonable request.
 
 ## 3. Input data layout
 
-One directory holds the GCM fields as NumPy arrays:
+One directory holds the GCM fields as NumPy arrays (download: `DATA.md`):
 
 | file | shape | content |
 |---|---|---|
@@ -134,7 +150,9 @@ python baseline_diurnal.py --dir $DATA --t_train 600 --horizon 143 --out ../resu
 ```bash
 cd analysis
 python tabs.py      # Tables 3-7
+python extra.py     # Tables A1 and A2; numbers of Sections 3.2 (10-50 km) and 4.3 (residuals)
 python figs.py      # Figures 3-8 -> ../figs
+python fig1.py      # Figure 1
 python fig2.py      # Figure 2
 ```
 
@@ -153,6 +171,40 @@ cd ../analysis
 python make_movie.py --fields ../runs/M5_seed0/extra3/fields.npz --label M5 --out M5.mp4
 ```
 
+### 5.6 Levels at 10-80 km (Section 3.2)
+
+```bash
+cd code
+python evaluate.py --dir $DATA --run_dirs ../runs/M5_seed0 --t_train 600 --horizon 143 \
+    --heights 0 10 30 50 80 100 200 300 --tide_heights 100 120 130 150 \
+    --clamp_diag 0 --timing_repeats 0 --drift_series 0 --plot 0
+python baseline_diurnal.py --dir $DATA --t_train 600 --horizon 143 \
+    --heights 0 10 30 50 80 100 200 300 --out ../results/levels
+```
+
+The levels closest to the requested heights are 0.4, 11.6, 31.2, 50.4, 79.1, 99.8,
+195.2, and 307.3 km. Damped persistence is not evaluated at the added levels.
+
+### 5.7 Residuals of the physics loss (Section 4.3)
+
+```bash
+cd code
+python train.py --dir $DATA --resid_eval ../weights/M5_seed0.pt --resid_horizon 143 \
+    --outdir ../runs/resid/M5_seed0 --threads 112         # no training; a few minutes
+```
+
+The configuration is read from the checkpoint. The output `resid.npz` holds the
+residuals of the zonal and meridional equations of motion and of the thermodynamic
+equation, with the same definition as in the physics loss, for the 143-h prediction
+and for the truth.
+
+### 5.8 Tides of the diurnal climatology (Table A2)
+
+```bash
+cd code
+python tide_dclim.py --dir $DATA --t_train 600 --horizon 143 --out ../results/baselines
+```
+
 ## 6. Notes on the results files
 
 * `results_extra3.json`: `native[<height>][<variable>][pred|persist|clim].series`
@@ -162,6 +214,22 @@ python make_movie.py --fields ../runs/M5_seed0/extra3/fields.npz --label M5 --ou
   pressure; divide by the number of longitudes (128) to obtain the global mean in hPa.
 * `training_log.txt`: `loss` is the data loss, `phys` the physics loss before
   multiplication by its weight, and the other terms are weighted.
+* `results.json` is the summary written by `train.py` at the end of training. Its
+  entries `surface_rmse`, `surface_rmse_raw`, and `diagnostics` were computed, in the
+  archived runs, with the truth one hour before the time of the prediction (the entry
+  `t+12h` compares the prediction at t+12 h with the truth at t+11 h), and with a
+  variance calibration that is not used in the paper. They are kept as archived and
+  are not used in the paper; all metrics of the paper come from `results_extra3.json`
+  (`evaluate.py`), in which the times are aligned. `train.py` of version 2.2.0 aligns
+  the times of this summary.
+* `residuals/*.npz`: `rms_pred`, `rms_truth` `[3, 143, 48]` are the RMS residuals
+  (equation: Ru, Rv [m/s2], RT [K/s]; lead time; level) of the prediction and of the
+  truth over the grid points with cos(latitude) > 0.05; `rms_pred_on_truth` uses the
+  true state with the increment of the network; `mabs_*` are mean absolute values;
+  `z_km` is the height of the levels.
+* `baselines/tide_dclim.json`: `tides[<height>][truth|dclim][DW1|SW2]` holds `amp_eq`
+  (amplitude averaged over the equatorial band) and `tmax_ut_lon0_eq_h` (UT of the
+  maximum at grid longitude index 0).
 
 ## 7. Checkpoints
 
@@ -184,6 +252,15 @@ and the column of the 100-km zonal wind in Table 6 (`analysis/tabs.py`). The cod
 for training and evaluation and the 54 checkpoints and results of version 2.0.0
 are unchanged.
 
+Version 2.2.0 adds the results of the levels at 10-80 km for M5 and M5-SZA
+(`results/levels/`), the residuals of the physics loss for M5, M5-P0, M5-8E, and
+M5-P0-8E (`results/residuals/`, computed with `train.py --resid_eval`), the tides
+of the diurnal climatology (`code/tide_dclim.py`, `results/baselines/tide_dclim.json`),
+and the scripts `analysis/extra.py` and `analysis/fig1.py`. In `train.py`, the times
+of the summary written to `results.json` are aligned (Section 6); the training itself,
+the 63 checkpoints, and the results of version 2.1.0 are unchanged. The colours of
+Figure 2 were changed.
+
 ## 9. Licence and citation
 
 * Code (`code/`, `jobs/`, `analysis/`): MIT licence (`LICENSE`).
@@ -195,10 +272,10 @@ Zenodo record.
 
 > Fukazawa, K. (2026) GCM_PINNs: code, trained weights, and evaluation results of a
 > physics-informed neural network surrogate model for a general circulation model
-> (v2.1.0). Zenodo. https://doi.org/10.5281/zenodo.24050683
+> (v2.2.0). Zenodo. https://doi.org/10.5281/zenodo.24050683
 
 If you use this code or these weights, please also cite the accompanying manuscript:
 
-> Fukazawa, K., Miyoshi, Y. Development and evaluation of a physics-informed
-> neural network surrogate model for a general circulation model. Submitted to
-> Earth, Planets and Space.
+> Fukazawa, K., Miyoshi, Y. Effects of normalization, loss terms, and a physics
+> loss on a neural network surrogate model of a general circulation model.
+> Submitted to Earth, Planets and Space.

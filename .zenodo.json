@@ -1,7 +1,7 @@
 {
   "title": "GCM_PINNs: code, trained weights, and evaluation results of a physics-informed neural network surrogate model for a general circulation model",
   "upload_type": "software",
-  "description": "<p>Code, trained weights, and evaluation results for the manuscript \"Development and evaluation of a physics-informed neural network surrogate model for a general circulation model\" by K. Fukazawa and Y. Miyoshi (submitted to Earth, Planets and Space). The package contains the training and evaluation code of the autoregressive PINN surrogate of a T42, 150-level GCM that contains the region from the ground surface to the exobase, 63 trained checkpoints (21 configurations with three random seeds each), the evaluation results of all runs, the statistical baselines, and the scripts for the tables and figures of the paper. Version 2.x replaces version 1.x: the vertical velocity of the GCM output is treated as a pressure vertical velocity in the physics residual and in the kinematic boundary condition, and all configurations were retrained. Version 2.1.0 adds the experiments on the amount of training (M5-4E, M5-8E, and M5-P0-8E; nine runs); the code for training and evaluation and the checkpoints and results of version 2.0.0 are unchanged. The GCM output used for training is available from the authors upon reasonable request.</p>",
+  "description": "<p>Code, trained weights, and evaluation results for the manuscript \"Effects of normalization, loss terms, and a physics loss on a neural network surrogate model of a general circulation model\" by K. Fukazawa and Y. Miyoshi (submitted to Earth, Planets and Space). The package contains the training and evaluation code of the autoregressive PINN surrogate of a T42, 150-level GCM that contains the region from the ground surface to the exobase, 63 trained checkpoints (21 configurations with three random seeds each), the evaluation results of all runs, the statistical baselines, and the scripts for the tables and figures of the paper. Version 2.x replaces version 1.x: the vertical velocity of the GCM output is treated as a pressure vertical velocity in the physics residual and in the kinematic boundary condition, and all configurations were retrained. Version 2.1.0 added the experiments on the amount of training (M5-4E, M5-8E, and M5-P0-8E; nine runs). Version 2.2.0 adds the evaluation at 10-80 km for M5 and M5-SZA, the residuals of the physics loss for the predictions and for the truth, the migrating tides of the diurnal climatology, and the scripts for Tables A1 and A2 and Figure 1; the training, the checkpoints, and the results of version 2.1.0 are unchanged. The GCM output used for training and validation is published at the data archive of the Research Institute for Humanity and Nature (RIHN-DAS), https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/; its metadata are given in DATA.md and data_metadata.json.</p>",
   "creators": [
     {
       "name": "Fukazawa, Keiichiro",
@@ -19,8 +19,8 @@
   "license": "MIT",
   "language": "eng",
   "references": [
-    "Fukazawa, K., Miyoshi, Y. Development and evaluation of a physics-informed neural network surrogate model for a general circulation model. Submitted to Earth, Planets and Space."
+    "Fukazawa, K., Miyoshi, Y. Effects of normalization, loss terms, and a physics loss on a neural network surrogate model of a general circulation model. Submitted to Earth, Planets and Space."
   ],
   "notes": "Code: MIT licence (LICENSE). Trained weights in weights/ and results in results/: CC BY 4.0 (LICENSE-weights).",
-  "version": "2.1.0"
+  "version": "2.2.0"
 }

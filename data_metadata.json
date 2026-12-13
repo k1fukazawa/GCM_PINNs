@@ -1,0 +1,159 @@
+{
+  "@context": "https://schema.org/",
+  "@type": "Dataset",
+  "name": "Hourly output of a general circulation model from the ground surface to the exobase for January 2020 (training and validation data of GCM_PINNs)",
+  "description": "Hourly output (1-h means) of a neutral-atmosphere general circulation model that contains the region from the ground surface to the exobase (T42, 150 levels; neutral part of GAIA) for 31 days from 00:00 UT on 1 January 2020. Zonal wind, meridional wind, pressure vertical velocity, temperature, surface pressure, and geopotential height. The first 25 days were used for training and the following 6 days for validation of the neural network surrogate described in the related publication.",
+  "url": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "inLanguage": "en",
+  "creator": [
+    {
+      "@type": "Person",
+      "name": "Miyoshi, Yasunobu",
+      "affiliation": "Kyushu University"
+    },
+    {
+      "@type": "Person",
+      "name": "Fukazawa, Keiichiro",
+      "affiliation": "Research Institute for Humanity and Nature"
+    }
+  ],
+  "publisher": {
+    "@type": "Organization",
+    "name": "Research Institute for Humanity and Nature (RIHN-DAS)"
+  },
+  "temporalCoverage": "2020-01-01T00:00:00Z/2020-02-01T00:00:00Z",
+  "spatialCoverage": "Global; ground surface to the exobase (approximately 390-490 km)",
+  "keywords": [
+    "general circulation model",
+    "GAIA",
+    "thermosphere",
+    "surrogate model",
+    "physics-informed neural network",
+    "machine learning training data"
+  ],
+  "measurementTechnique": "Numerical simulation (spectral GCM, T42, 150 levels, time step 20 s)",
+  "isBasedOn": [
+    "Miyoshi (1999) Earth Planets Space 51:763-772",
+    "Miyoshi and Fujiwara (2003) Geophys Res Lett 30:1789",
+    "Jin et al. (2011) J Geophys Res 116:A01316"
+  ],
+  "citation": "Fukazawa, K., Miyoshi, Y. Effects of normalization, loss terms, and a physics loss on a neural network surrogate model of a general circulation model. Submitted to Earth, Planets and Space.",
+  "isRelatedTo": "https://doi.org/10.5281/zenodo.24050683",
+  "simulation": {
+    "model": "neutral-atmosphere GCM corresponding to the neutral part of GAIA",
+    "horizontal_resolution": "T42 (128 x 64)",
+    "levels": 150,
+    "records": 744,
+    "interval": "1 h (1-h means)",
+    "time_origin": "2020-01-01T00:00:00Z (index 0)",
+    "solar_activity": "F10.7 = 70",
+    "geomagnetic_activity": "constant",
+    "ionosphere": "constant",
+    "nudging": "none during the 31 days; the initial state was taken from a continuous integration started in 2010 in which the lower atmosphere was nudged toward meteorological reanalysis data"
+  },
+  "axes": {
+    "time": "index 0 = 2020-01-01T00:00Z, 1-h interval",
+    "level": "index 0 = lowest level; sigma between the surface pressure and 220 hPa for the lowest 19 layers, pressure above",
+    "latitude": "index 0 = northernmost row",
+    "longitude": "eastward from index 0 (taken as 0 deg E in the code)"
+  },
+  "distribution": [
+    {
+      "@type": "DataDownload",
+      "name": "gu.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/gu.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        150,
+        64,
+        128
+      ],
+      "variable": "zonal wind",
+      "unit": "m/s",
+      "contentSize": "3656908928 B",
+      "dtype": "float32"
+    },
+    {
+      "@type": "DataDownload",
+      "name": "gv.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/gv.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        150,
+        64,
+        128
+      ],
+      "variable": "meridional wind",
+      "unit": "m/s",
+      "contentSize": "3656908928 B",
+      "dtype": "float32"
+    },
+    {
+      "@type": "DataDownload",
+      "name": "gw.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/gw.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        150,
+        64,
+        128
+      ],
+      "variable": "pressure vertical velocity (omega); zero at the lowest level",
+      "unit": "hPa/s",
+      "contentSize": "3656908928 B",
+      "dtype": "float32"
+    },
+    {
+      "@type": "DataDownload",
+      "name": "gt.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/gt.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        150,
+        64,
+        128
+      ],
+      "variable": "temperature",
+      "unit": "K",
+      "contentSize": "3656908928 B",
+      "dtype": "float32"
+    },
+    {
+      "@type": "DataDownload",
+      "name": "gp.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/gp.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        64,
+        128
+      ],
+      "variable": "surface pressure",
+      "unit": "hPa",
+      "contentSize": "24379520 B",
+      "dtype": "float32"
+    },
+    {
+      "@type": "DataDownload",
+      "name": "multilayer_gz.npy",
+      "contentUrl": "https://www.chikyu.ac.jp/RIHNDAS/Open_data/GCM_PINNs/multilayer_gz.npy",
+      "encodingFormat": "application/x-npy",
+      "shape": [
+        744,
+        150,
+        64,
+        128
+      ],
+      "variable": "geopotential height of each level",
+      "unit": "m",
+      "contentSize": "3656908928 B",
+      "dtype": "float32"
+    }
+  ],
+  "size": "18308924160 B (18.3 GB; six files)"
+}

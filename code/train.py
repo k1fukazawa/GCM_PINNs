@@ -18,21 +18,29 @@ Main options
   --inc_norm               weighting of the data loss by (sigma / RMS increment)^2 (M5)
   --lambda_phys, --w_bc, --w_mass, --w_terr, --w_wind_mass, --w_zonal,
   --w_spec, --w_spec_high  weights of the loss terms (0 switches a term off)
+  --resid_eval <ckpt>      no training: 143-h prediction from the checkpoint and the residuals of
+                           the physics loss (same definition as in training) for the prediction
+                           and for the truth -> <outdir>/resid.npz (Section 4.3 of the paper)
 The command line of every configuration is listed in jobs/ and in README.md.
 Console messages are kept as in the archived runs of the paper.
+
+Version 2.2.0: the summary printed at the end of training and written to results.json
+(surface_rmse, diagnostics) compares the prediction after h steps with the truth at the same
+time. Up to version 2.1.0 this summary used the truth one hour earlier; the metrics of the
+paper come from evaluate.py and are not affected.
 """
 import argparse, contextlib, gc, json, math, os, time
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-R_D, OMEGA, R_EARTH, HOUR = (287.0, 7.2921e-05, 6371000.0, 3600.0)
-G, CP = (9.80665, 1004.0)
+(R_D, OMEGA, R_EARTH, HOUR) = (287.0, 7.2921e-05, 6371000.0, 3600.0)
+(G, CP) = (9.80665, 1004.0)
 KINT_GCM = 20
 PSIGML_HPA = [1000.0, 995.0, 990.0, 980.0, 970.0, 950.0, 930.0, 900.0, 850.0, 800.0, 750.0, 700.0, 640.0, 580.0, 520.0, 460.0, 400.0, 340.0, 280.0, 220.0, 180.1207657, 147.4704101, 120.7385599, 98.85237211, 80.93347706, 66.26272662, 54.25133207, 44.41723396, 36.36575541, 29.77376231, 24.37669484, 19.95794972, 16.34018721, 13.37821378, 10.95315504, 8.967684875, 7.342119391, 6.011218938, 4.921569808, 4.029440556, 3.299026901, 2.701014779, 2.211403864, 1.810544351, 1.48234834, 1.213644173, 0.9936478074, 0.8135300176, 0.666062044, 0.5453254789, 0.44647474, 0.3655426001, 0.2992809683, 0.2450305325, 0.2006140324, 0.1642488778, 0.1344756074, 0.1100993154, 0.09014169538, 0.07380177814, 0.06042378539, 0.04947081132, 0.04050327461, 0.03316127652, 0.0271501569, 0.0222286684, 0.01819929442, 0.01490032203, 0.01219935188, 0.009987984548, 0.008177470111, 0.006695146262, 0.005481522141, 0.00448789075, 0.003674374174, 0.003008323134, 0.002463006665, 0.002016539302, 0.001651002741, 0.001351726718, 0.001106700234, 0.0009060895157, 0.0007418433515, 0.0006073699658, 0.0004972724695, 0.0004071322635, 0.0003333317047, 0.0002729089176, 0.0002234389236, 0.0001829363182, 0.0001497755896, 0.0001226258812, 0.0001003975801, 8.219858636e-05, 6.729851051e-05, 5.509936019e-05, 4.511154066e-05, 3.693420566e-05, 3.023917001e-05, 2.475773844e-05, 2.026992184e-05, 1.659560837e-05, 1.358733494e-05, 1.112436897e-05, 9.107862981e-06, 7.456887518e-06, 6.105183133e-06, 4.998501184e-06, 4.092426639e-06, 3.350595544e-06, 2.743235613e-06, 2.245971359e-06, 1.838845822e-06, 1.505519625e-06, 1.232615216e-06, 1.009179984e-06, 8.262466885e-07, 6.764735735e-07, 5.538497183e-07, 4.534537969e-07, 3.712565687e-07, 3.0395917e-07, 2.488607202e-07, 2.037499249e-07, 1.668163294e-07, 1.36577659e-07, 1.118203296e-07, 9.155074267e-08, 7.495540849e-08, 6.136829804e-08, 5.024411287e-08, 4.113640037e-08, 3.367963605e-08, 2.757455379e-08, 2.257613519e-08, 1.848377617e-08, 1.513323598e-08, 1.239004569e-08, 1.014411144e-08, 8.305295997e-09, 6.799801246e-09, 5.567206395e-09, 4.558043085e-09, 3.731810047e-09, 3.05534765e-09, 2.501507083e-09, 2.048060778e-09, 1.676810343e-09, 1.372856195e-09, 1.123999586e-09, 9.202530276e-10]
 COS_POLE_MIN = 0.05
-T_MIN_K, T_MAX_K = (120.0, 1500.0)
-PS_MIN_HPA, PS_MAX_HPA = (300.0, 1200.0)
+(T_MIN_K, T_MAX_K) = (120.0, 1500.0)
+(PS_MIN_HPA, PS_MAX_HPA) = (300.0, 1200.0)
 USE_BF16 = False
 CH_LAST = False
 
@@ -54,7 +62,7 @@ class Full3DStepper(nn.Module):
 
     def __init__(self, in_ch=7, ch=(24, 48, 32)):
         super().__init__()
-        layers, prev = ([], in_ch)
+        (layers, prev) = ([], in_ch)
         for c in ch:
             layers.append(ConvBlock3D(prev, c))
             prev = c
@@ -171,11 +179,20 @@ def main():
     ap.add_argument('--data_start_hour', type=float, default=0.0)
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--resid_eval', type=str, default='')
+    ap.add_argument('--resid_horizon', type=int, default=143)
     args = ap.parse_args()
+    if args.resid_eval:
+        _ck = torch.load(args.resid_eval, map_location='cpu', weights_only=False)
+        _keep = ('dir', 'outdir', 'threads', 'resid_eval', 'resid_horizon', 'tag', 'resume', 'compile', 'amp', 'channels_last', 'save_every', 'quick', 'rollout_start')
+        for (_k, _v) in _ck['args'].items():
+            if _k not in _keep and hasattr(args, _k):
+                setattr(args, _k, _v)
+        print(f'[resid] 設定を {args.resid_eval} から読み込み（lambda_phys={args.lambda_phys}, epochs_per_stage={args.epochs_per_stage}, seed={args.seed}）')
     if args.quick:
-        args.levels, args.stride = (16, 4)
+        (args.levels, args.stride) = (16, 4)
         args.ch = [16, 32]
-        args.epochs_per_stage, args.rollouts = (1, [1, 3])
+        (args.epochs_per_stage, args.rollouts) = (1, [1, 3])
     if args.amp == 'bf16':
         try:
             with torch.autocast(device_type='cpu', dtype=torch.bfloat16):
@@ -205,11 +222,11 @@ def main():
     gt = np.load(f'{args.dir}/gt.npy', mmap_mode='r')
     gp = np.load(f'{args.dir}/gp.npy', mmap_mode='r')
     gz = np.load(f'{args.dir}/multilayer_gz.npy', mmap_mode='r')
-    H, LEV, LAT, LON = gu.shape
+    (H, LEV, LAT, LON) = gu.shape
     lev_idx = np.unique(np.round(np.linspace(0, LEV - 1, args.levels))).astype(int)
     lat_idx = np.arange(0, LAT, args.stride)
     lon_idx = np.arange(0, LON, args.stride)
-    L, nlat, nlon = (len(lev_idx), len(lat_idx), len(lon_idx))
+    (L, nlat, nlon) = (len(lev_idx), len(lat_idx), len(lon_idx))
 
     def sub(a):
         return np.ascontiguousarray(a[:, lev_idx][:, :, lat_idx][:, :, :, lon_idx])
@@ -221,7 +238,7 @@ def main():
     Z = gz[:, lev_idx, :, :].mean(axis=(0, 2, 3))
     zs_full = np.asarray(gz[0, 0, :, :], dtype=np.float32)
     zs2 = np.ascontiguousarray(zs_full[lat_idx][:, lon_idx])
-    zs_mean, zs_std = (float(zs2.mean()), float(zs2.std() + 1e-09))
+    (zs_mean, zs_std) = (float(zs2.mean()), float(zs2.std() + 1e-09))
     zsfc_t = torch.tensor(((zs2 - zs_mean) / zs_std).astype(np.float32))
     zs_phys_t = torch.tensor(zs2)[None, None]
     print(f'[i] 地形チャネル: z_sfc = {zs2.min():.0f}〜{zs2.max():.0f} m (std={zs_std:.0f} m)')
@@ -237,10 +254,10 @@ def main():
             m = np.full_like(m, mg)
             s = np.full_like(s, sg)
         return (((a - m) / s).astype(np.float32), m, s)
-    Uz, mU, sU = zs_level(U)
-    Vz, mV, sV = zs_level(V)
-    Wz, mW, sW = zs_level(W)
-    Tz, mT, sT = zs_level(T)
+    (Uz, mU, sU) = zs_level(U)
+    (Vz, mV, sV) = zs_level(V)
+    (Wz, mW, sW) = zs_level(W)
+    (Tz, mT, sT) = zs_level(T)
     PSin = np.log(np.clip(PS, 1.0, None))
     mP = float(PSin[:T_tr].mean())
     sP = float(PSin[:T_tr].std()) + 1e-08
@@ -442,11 +459,11 @@ def main():
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     ema_state = None
     if args.ema_decay > 0:
-        ema_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        ema_state = {k: v.detach().clone() for (k, v) in model.state_dict().items()}
 
     def update_ema():
         d = args.ema_decay
-        for k, v in model.state_dict().items():
+        for (k, v) in model.state_dict().items():
             ema_state[k] = d * ema_state[k] + (1 - d) * v.detach()
 
     def smooth_incs(d3d, d2d, use_hv=True):
@@ -523,8 +540,8 @@ def main():
         return (u, v, w, t, pk, rho, inv_r, inv_rc, tan, fcor)
 
     def residual(du, dv, dw, dT, u_n, v_n, w_n, t_n, p_n):
-        u, v, w, t, pk, rho, inv_r, inv_rc, tan, fcor = fields(u_n, v_n, w_n, t_n, p_n)
-        du_dt, dv_dt, dT_dt = (du / HOUR, dv / HOUR, dT / HOUR)
+        (u, v, w, t, pk, rho, inv_r, inv_rc, tan, fcor) = fields(u_n, v_n, w_n, t_n, p_n)
+        (du_dt, dv_dt, dT_dt) = (du / HOUR, dv / HOUR, dT / HOUR)
         du_theta = grad_lon(u, dtheta)
         du_phi = grad_lat(u, dphi)
         du_z = grad_z(u, z_t)
@@ -553,16 +570,73 @@ def main():
     T_MAX_N = (T_MAX_K - mT_t) / sT_t
     P_MIN_N = (math.log(PS_MIN_HPA) - mP) / sP
     P_MAX_N = (math.log(PS_MAX_HPA) - mP) / sP
+    if args.resid_eval:
+        model.load_state_dict(_ck['model'])
+        model.eval()
+        rs0 = T_tr
+        hz = min(args.resid_horizon, H - rs0 - 1)
+        pole = (cos_phi > COS_POLE_MIN).float()[None, None, None, :, None]
+        den = float(pole.sum()) * nlon
+
+        def _rms(f):
+            return torch.sqrt((f ** 2 * pole).sum(dim=(0, 1, 3, 4)) / den).numpy()
+
+        def _mab(f):
+            return (f.abs() * pole).sum(dim=(0, 1, 3, 4)).numpy() / den
+        rp = np.zeros((3, hz, L), np.float32)
+        rt = np.zeros_like(rp)
+        ap_ = np.zeros_like(rp)
+        at = np.zeros_like(rp)
+        rx = np.zeros_like(rp)
+        su = np.zeros(hz, np.float32)
+        sT = np.zeros(hz, np.float32)
+        (u, v, w, t, p) = load(rs0)
+        with torch.no_grad():
+            for k in range(hz):
+                (d3d, d2d) = forward_model(build_input(u, v, w, t, p, rs0 + k))
+                (d3d, d2d) = smooth_incs(d3d, d2d, use_hv=args.inference_hypervisc)
+                if args.mass_fix:
+                    if args.mass_fix_cosphi:
+                        d2d = d2d - (d2d * wcos2d).sum() / wcos2d.sum()
+                    else:
+                        d2d = d2d - d2d.mean()
+                fs = residual(d3d[:, 0:1] * sU_t, d3d[:, 1:2] * sV_t, d3d[:, 2:3] * sW_t, d3d[:, 3:4] * sT_t, u, v, w, t, p)
+                a = load(rs0 + k)
+                b = load(rs0 + k + 1)
+                ft = residual((b[0] - a[0]) * sU_t, (b[1] - a[1]) * sV_t, (b[2] - a[2]) * sW_t, (b[3] - a[3]) * sT_t, *a)
+                (e3, e2) = forward_model(build_input(*a, rs0 + k))
+                (e3, e2) = smooth_incs(e3, e2, use_hv=args.inference_hypervisc)
+                fx = residual(e3[:, 0:1] * sU_t, e3[:, 1:2] * sV_t, e3[:, 2:3] * sW_t, e3[:, 3:4] * sT_t, *a)
+                for i in range(3):
+                    rp[i, k] = _rms(fs[i])
+                    rt[i, k] = _rms(ft[i])
+                    rx[i, k] = _rms(fx[i])
+                    ap_[i, k] = _mab(fs[i])
+                    at[i, k] = _mab(ft[i])
+                u = u + d3d[:, 0:1]
+                v = v + d3d[:, 1:2]
+                w = w + d3d[:, 2:3]
+                t = torch.clamp(t + d3d[:, 3:4], min=T_MIN_N, max=T_MAX_N)
+                p = torch.clamp(p + d2d, min=P_MIN_N, max=P_MAX_N)
+                su[k] = float(torch.sqrt((((u - b[0]) * sU_t)[0, 0, 0] ** 2).mean()))
+                sT[k] = float(torch.sqrt((((t - b[3]) * sT_t)[0, 0, 0] ** 2).mean()))
+        os.makedirs(args.outdir, exist_ok=True)
+        np.savez_compressed(os.path.join(args.outdir, 'resid.npz'), z_km=(Z / 1000.0).astype(np.float32), rms_pred=rp, rms_truth=rt, rms_pred_on_truth=rx, mabs_pred=ap_, mabs_truth=at, surf_rmse_u=su, surf_rmse_T=sT, lambda_phys=np.float32(args.lambda_phys), epochs_per_stage=np.int32(args.epochs_per_stage), seed=np.int32(args.seed), names=np.array(['Ru [m/s2]', 'Rv [m/s2]', 'RT [K/s]']))
+        for (i, nm) in enumerate(('Ru', 'Rv', 'RT')):
+            print(f'[resid] {nm}: 予測/真値の RMS 比（全層・最初の 24 h 平均）= {float(rp[i, :24].mean() / rt[i, :24].mean()):.3f}、真値の状態では {float(rx[i, :24].mean() / rt[i, :24].mean()):.3f}')
+        print(f'[resid] 地表 RMSE（t+{min(12, hz)} h）u: {su[min(11, hz - 1)]:.3f} m/s, T: {sT[min(11, hz - 1)]:.3f} K')
+        print(f"[resid] saved {os.path.join(args.outdir, 'resid.npz')}")
+        return
     rollouts = args.rollouts
     total_epochs = args.epochs_per_stage * len(rollouts)
-    ep_global, lr = (resume_eg, args.lr * 0.7 ** resume_si)
+    (ep_global, lr) = (resume_eg, args.lr * 0.7 ** resume_si)
     ema = [None] * 3
     ckpt_path = os.path.join(args.outdir, 'ckpt.pt')
 
     def phys_loss(fu, fv, fT, cw):
         fs = [fu, fv, fT]
         with torch.no_grad():
-            for i, f_ in enumerate(fs):
+            for (i, f_) in enumerate(fs):
                 s = f_.std().item() + 1e-09
                 ema[i] = s if ema[i] is None else 0.99 * ema[i] + 0.01 * s
         pole = (cos_phi > COS_POLE_MIN).float()[None, None, None, :, None]
@@ -570,7 +644,7 @@ def main():
         return tot / 3.0 * cw
     print(f'[i] {L}層×{nlat}×{nlon} / 地表{Z[0] / 1000:.2f}km→圏界面{Z[-1] / 1000:.0f}km, λ_phys={args.lambda_phys}, terrain={args.use_terrain}, bc=({args.bc_lower},{args.bc_upper},w={args.w_bc}), w_spec={args.w_spec}, level_floor={args.level_weight_floor}, w_terr={args.w_terr}, w_wind_mass={args.w_wind_mass}, w_zonal={args.w_zonal}, w_spec_high={args.w_spec_high}, top_boost={args.top_boost}x{args.top_levels}lv')
     model.train()
-    for si, R in enumerate(rollouts):
+    for (si, R) in enumerate(rollouts):
         if si < resume_si:
             continue
         for pg in opt.param_groups:
@@ -586,7 +660,7 @@ def main():
             bad_batches = 0
             for s0 in starts[np.random.permutation(len(starts))[:max(6, 20 - si * 5)]]:
                 s0 = int(s0)
-                u, v, w, t, p = load(s0)
+                (u, v, w, t, p) = load(s0)
                 loss = 0.0
                 for k in range(R):
                     if args.noise > 0:
@@ -596,9 +670,9 @@ def main():
                         t_i = t + args.noise * torch.randn_like(t)
                         p_i = p + args.noise * torch.randn_like(p)
                     else:
-                        u_i, v_i, w_i, t_i, p_i = (u, v, w, t, p)
-                    d3d, d2d = forward_model(build_input(u_i, v_i, w_i, t_i, p_i, s0 + k))
-                    d3d, d2d = smooth_incs(d3d, d2d)
+                        (u_i, v_i, w_i, t_i, p_i) = (u, v, w, t, p)
+                    (d3d, d2d) = forward_model(build_input(u_i, v_i, w_i, t_i, p_i, s0 + k))
+                    (d3d, d2d) = smooth_incs(d3d, d2d)
                     if args.finetune_massfix and si == len(rollouts) - 1:
                         if args.mass_fix_cosphi:
                             d2d = d2d - (d2d * wcos2d_t).sum(dim=(2, 3), keepdim=True) / wcos2d_t.sum()
@@ -613,7 +687,7 @@ def main():
                     w_nxt = w + d3d[:, 2:3]
                     t_nxt = torch.clamp(t + d3d[:, 3:4], min=T_MIN_N, max=T_MAX_N)
                     p_nxt = torch.clamp(p + d2d, min=P_MIN_N, max=P_MAX_N)
-                    u_t, v_t, w_t, t_t, p_t = load(s0 + k + 1)
+                    (u_t, v_t, w_t, t_t, p_t) = load(s0 + k + 1)
                     loss_u = ((u_nxt - u_t) ** 2 * wlev_t * wu2_t).mean()
                     loss_v = ((v_nxt - v_t) ** 2 * wlev_t * wv2_t).mean()
                     loss_w = ((w_nxt - w_t) ** 2 * wlev_t * ww2_t).mean()
@@ -623,7 +697,7 @@ def main():
                     loss = loss + loss_d
                     cw = math.exp(-eps * (T_tr - (s0 + k)))
                     if args.lambda_phys > 0:
-                        fu, fv, fT = residual(du, dv, dw, dT, u, v, w, t, p)
+                        (fu, fv, fT) = residual(du, dv, dw, dT, u, v, w, t, p)
                         lp = phys_loss(fu, fv, fT, cw)
                         loss = loss + args.lambda_phys * lp
                         tot_p += lp.item()
@@ -663,9 +737,9 @@ def main():
                         bad_batches += 1
                         break
                     if (k + 1) % args.bptt_steps == 0:
-                        u, v, w, t, p = (u_nxt.detach(), v_nxt.detach(), w_nxt.detach(), t_nxt.detach(), p_nxt.detach())
+                        (u, v, w, t, p) = (u_nxt.detach(), v_nxt.detach(), w_nxt.detach(), t_nxt.detach(), p_nxt.detach())
                     else:
-                        u, v, w, t, p = (u_nxt, v_nxt, w_nxt, t_nxt, p_nxt)
+                        (u, v, w, t, p) = (u_nxt, v_nxt, w_nxt, t_nxt, p_nxt)
                 if not torch.isfinite(loss):
                     opt.zero_grad(set_to_none=True)
                     continue
@@ -683,16 +757,16 @@ def main():
     rs = args.rollout_start if args.rollout_start is not None else T_tr
     print(f'[i] 評価: {rs}h→{H}h rollout (学習 {T_tr}h; terrain={args.use_terrain} bc={args.bc_lower}/{args.bc_upper} w_bc={args.w_bc} w_spec={args.w_spec} noise={args.noise} clip={args.clip_inc} hvisc={args.hypervisc} bptt={args.bptt_steps} ema={args.ema_decay})')
     if args.ema_decay > 0:
-        backup = {k: v.clone() for k, v in model.state_dict().items()}
+        backup = {k: v.clone() for (k, v) in model.state_dict().items()}
         model.load_state_dict(ema_state)
     model.eval()
-    u, v, w, t, p = load(rs)
-    horizon = H - rs
+    (u, v, w, t, p) = load(rs)
+    horizon = H - rs - 1
     preds = []
     with torch.no_grad():
         for k in range(horizon):
-            d3d, d2d = forward_model(build_input(u, v, w, t, p, rs + k))
-            d3d, d2d = smooth_incs(d3d, d2d, use_hv=args.inference_hypervisc)
+            (d3d, d2d) = forward_model(build_input(u, v, w, t, p, rs + k))
+            (d3d, d2d) = smooth_incs(d3d, d2d, use_hv=args.inference_hypervisc)
             if args.mass_fix:
                 if args.mass_fix_cosphi:
                     d2d = d2d - (d2d * wcos2d).sum() / wcos2d.sum()
@@ -710,28 +784,28 @@ def main():
     pv = np.stack([x[1][0, 0, 0] * sV0 + mV0 for x in preds])
     pt = np.stack([x[2][0, 0, 0] * sT0 + mT0 for x in preds])
     pp = np.stack([np.exp(x[3][0, 0] * sP + mP) for x in preds])
-    pu_raw, pv_raw, pt_raw = (pu.copy(), pv.copy(), pt.copy())
+    (pu_raw, pv_raw, pt_raw) = (pu.copy(), pv.copy(), pt.copy())
     cal = None
     if args.calibrate and args.cal_hours > 0:
         cH = min(args.cal_hours, horizon)
         cal = {}
-        for nm, arr, tarr in (('u', pu, U[rs:rs + cH, 0]), ('v', pv, V[rs:rs + cH, 0]), ('T', pt, T[rs:rs + cH, 0])):
+        for (nm, arr, tarr) in (('u', pu, U[rs + 1:rs + 1 + cH, 0]), ('v', pv, V[rs + 1:rs + 1 + cH, 0]), ('T', pt, T[rs + 1:rs + 1 + cH, 0])):
             mp = float(arr[:cH].mean())
             tp = float(tarr[:cH].mean())
             sp = float(arr[:cH].std() + 1e-12)
             st = float(tarr[:cH].std() + 1e-12)
             arr[:] = tp + (arr - mp) * (st / sp)
             cal[nm] = dict(factor=st / sp, truth_mean=tp, pred_mean=mp)
-        print(f'[i] 分散キャリブレーション ({cH}h): ' + ', '.join((f"{k} x{v['factor']:.3f}" for k, v in cal.items())))
+        print(f'[i] 分散キャリブレーション ({cH}h): ' + ', '.join((f"{k} x{v['factor']:.3f}" for (k, v) in cal.items())))
     print('\n===== 地表(k=0) rollout RMSE =====')
-    nans, metrics = ([], {})
+    (nans, metrics) = ([], {})
     for h in [11, 23, 47, 71, 95, 119, horizon - 1]:
         if h >= horizon:
             continue
-        ru = float(np.sqrt(np.mean((pu[h] - U[rs + h, 0]) ** 2)))
-        rv = float(np.sqrt(np.mean((pv[h] - V[rs + h, 0]) ** 2)))
-        rt = float(np.sqrt(np.mean((pt[h] - T[rs + h, 0]) ** 2)))
-        rp = float(np.sqrt(np.mean((pp[h] - PS[rs + h]) ** 2)))
+        ru = float(np.sqrt(np.mean((pu[h] - U[rs + h + 1, 0]) ** 2)))
+        rv = float(np.sqrt(np.mean((pv[h] - V[rs + h + 1, 0]) ** 2)))
+        rt = float(np.sqrt(np.mean((pt[h] - T[rs + h + 1, 0]) ** 2)))
+        rp = float(np.sqrt(np.mean((pp[h] - PS[rs + h + 1]) ** 2)))
         print(f'  t+{h + 1:>3d}h  u={ru:6.2f}  v={rv:6.2f}  T={rt:6.2f}  Ps={rp:6.2f}')
         metrics[f't+{h + 1}h'] = dict(u=ru, v=rv, T=rt, Ps=rp)
         nans.append(bool(np.isnan(ru) or np.isnan(rp)))
@@ -740,8 +814,8 @@ def main():
     for h in [11, 23, 47, 71, 95, 119, horizon - 1]:
         if h >= horizon:
             continue
-        metrics_raw[f't+{h + 1}h'] = dict(u=float(np.sqrt(np.mean((pu_raw[h] - U[rs + h, 0]) ** 2))), v=float(np.sqrt(np.mean((pv_raw[h] - V[rs + h, 0]) ** 2))), T=float(np.sqrt(np.mean((pt_raw[h] - T[rs + h, 0]) ** 2))), Ps=float(np.sqrt(np.mean((pp[h] - PS[rs + h]) ** 2))))
-    print('  [補正前] ' + '  '.join((f"t+{k[2:]}: u={d['u']:.2f} T={d['T']:.2f} Ps={d['Ps']:.2f}" for k, d in metrics_raw.items())))
+        metrics_raw[f't+{h + 1}h'] = dict(u=float(np.sqrt(np.mean((pu_raw[h] - U[rs + h + 1, 0]) ** 2))), v=float(np.sqrt(np.mean((pv_raw[h] - V[rs + h + 1, 0]) ** 2))), T=float(np.sqrt(np.mean((pt_raw[h] - T[rs + h + 1, 0]) ** 2))), Ps=float(np.sqrt(np.mean((pp[h] - PS[rs + h + 1]) ** 2))))
+    print('  [補正前] ' + '  '.join((f"t+{k[2:]}: u={d['u']:.2f} T={d['T']:.2f} Ps={d['Ps']:.2f}" for (k, d) in metrics_raw.items())))
 
     def acc2d(p_, t_):
         p0 = p_ - p_.mean()
@@ -753,7 +827,7 @@ def main():
         return np.abs(np.fft.rfft2(fx * h, norm='ortho')) ** 2
 
     def spec_ratio_bins(p_, t_, nb=8):
-        P_, T_ = (spec_power(p_), spec_power(t_))
+        (P_, T_) = (spec_power(p_), spec_power(t_))
         ky = np.fft.fftfreq(p_.shape[-2])[:, None] * p_.shape[-2]
         kx = np.fft.rfftfreq(p_.shape[-1]) * p_.shape[-1]
         kr = np.sqrt(ky ** 2 + kx ** 2)
@@ -765,8 +839,8 @@ def main():
         if h >= horizon:
             continue
         key = f't+{h + 1}h'
-        accs = {'u': acc2d(pu[h], U[rs + h, 0]), 'v': acc2d(pv[h], V[rs + h, 0]), 'T': acc2d(pt[h], T[rs + h, 0]), 'Ps': acc2d(pp[h], PS[rs + h])}
-        ratios = {'u': spec_ratio_bins(pu[h], U[rs + h, 0]), 'v': spec_ratio_bins(pv[h], V[rs + h, 0]), 'T': spec_ratio_bins(pt[h], T[rs + h, 0]), 'Ps': spec_ratio_bins(pp[h], PS[rs + h])}
+        accs = {'u': acc2d(pu[h], U[rs + h + 1, 0]), 'v': acc2d(pv[h], V[rs + h + 1, 0]), 'T': acc2d(pt[h], T[rs + h + 1, 0]), 'Ps': acc2d(pp[h], PS[rs + h + 1])}
+        ratios = {'u': spec_ratio_bins(pu[h], U[rs + h + 1, 0]), 'v': spec_ratio_bins(pv[h], V[rs + h + 1, 0]), 'T': spec_ratio_bins(pt[h], T[rs + h + 1, 0]), 'Ps': spec_ratio_bins(pp[h], PS[rs + h + 1])}
         diag['acc'][key] = accs
         diag['spec_ratio'][key] = ratios
         print(f"  {key}: ACC u={accs['u']:.3f} v={accs['v']:.3f} T={accs['T']:.3f} Ps={accs['Ps']:.3f}")
@@ -774,7 +848,7 @@ def main():
     for h in [23, 47, 71, 95, 119, horizon - 1]:
         if h >= horizon:
             continue
-        diag['acc_raw'][f't+{h + 1}h'] = {'u': acc2d(pu_raw[h], U[rs + h, 0]), 'v': acc2d(pv_raw[h], V[rs + h, 0]), 'T': acc2d(pt_raw[h], T[rs + h, 0]), 'Ps': acc2d(pp[h], PS[rs + h])}
+        diag['acc_raw'][f't+{h + 1}h'] = {'u': acc2d(pu_raw[h], U[rs + h + 1, 0]), 'v': acc2d(pv_raw[h], V[rs + h + 1, 0]), 'T': acc2d(pt_raw[h], T[rs + h + 1, 0]), 'Ps': acc2d(pp[h], PS[rs + h + 1])}
     print(f"  spec_ratio u@t+24h = {[round(r, 2) for r in diag['spec_ratio'].get('t+24h', {}).get('u', [])]}")
     torch.save(model.state_dict(), os.path.join(args.outdir, 'full3d.pt'))
     torch.save({'model': model.state_dict(), 'ema': ema_state, 'args': vars(args)}, os.path.join(args.outdir, 'final.pt'))
